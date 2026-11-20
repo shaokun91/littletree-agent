@@ -1,2 +1,9 @@
-# littletree-family-assistant-site
-小树 LittleTree 家长版家庭成长助理 · 公开静态演示（仅虚构数据，无云端模型）
+# 小树 LittleTree · 公开演示站
+
+此仓库仅保存可公开访问的静态演示页面，不包含服务器代码、家庭数据库、模型密钥或真实儿童信息。
+
+网页中的样例均为虚构。输入仅保存在当前浏览器，使用本地规则，不连接大模型或云端数据库。没有账号认证；同域网页可能访问浏览器存储，因此请只使用虚构数据。
+
+由私有源码项目的 `npm run build:site` 生成，经 GitHub Pages 发布。路由使用 URL hash，桌面和手机均可使用。
+
+请保留 THIRD-PARTY-LICENSES.txt 中的第三方许可证。
