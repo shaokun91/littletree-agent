@@ -1,4 +1,4 @@
-const CACHE = 'littletree-mobile-4013a28d87d9';
+const CACHE = 'littletree-mobile-2cea09e9517c';
 const ROOT = new URL('./', self.location.href);
 const ASSETS = ['index.html', 'app.js', 'domain.js', 'app.css', 'lucide.min.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(path => new URL(path, ROOT).href)))));
@@ -13,8 +13,8 @@ self.addEventListener('fetch', event => {
   const asset = url.pathname.slice(ROOT.pathname.length);
   if (event.request.mode === 'navigate' && (asset === '' || asset === 'index.html')) {
     event.respondWith((async () => {
-      try { const response = await fetch(event.request); if (response.ok) return response; } catch {}
-      return (await caches.open(CACHE)).match(new URL('index.html', ROOT).href);
+      const shell = await (await caches.open(CACHE)).match(new URL('index.html', ROOT).href);
+      return shell || fetch(event.request);
     })());
   } else if (ASSETS.includes(asset)) event.respondWith((async () => (await caches.open(CACHE)).match(new URL(asset, ROOT).href) || fetch(event.request))());
 });
