@@ -96,6 +96,10 @@ function parentPlans() {
   const tasks = ordered(state.tasks.filter(item => item.state !== 'archived'));
   return `${header('一起商量的小计划', 'A PLAN WE BOTH AGREE ON')}<div class="plan-intro"><div><h2>计划里，也有孩子的选择。</h2><p>你提出安排，孩子同意后开始。<br>每项先说清楚一个小小的第一步。</p></div><button class="round-add" data-action="add-task" aria-label="提出新计划">${icon('plus')}</button></div>${tasks.length ? [...new Set(tasks.map(item => item.date))].map(date => `${section(date === day() ? '今天' : dateLabel(date))}${tasks.filter(item => item.date === date).map(taskCard).join('')}`).join('') : blank('从一个小约定开始', '点右上角加号，提出一个具体、可商量的任务。')}<div class="gentle-note">${icon('calendar-heart')}首版提醒在 App 内进行，未接入锁屏推送。</div>`;
 }
+function sharedReflections() {
+  if (!state.reviews.length) return '';
+  return `${section('孩子想保留和调整的事')}${state.reviews.slice(-3).reverse().map(review => `<article class="reflection-card"><span class="eyebrow">${review.date} · 孩子主动分享</span><h3>想保留：${esc(review.keep)}</h3>${review.change ? `<p>想调整：${esc(review.change)}</p>` : ''}</article>`).join('')}`;
+}
 function parentCoach() {
   const card = coachingCard(state);
   return `${header('先理解，再支持', 'A LITTLE MORE UNDERSTANDING')}${section('孩子发来的需要')}<div>${state.support.length ? [...state.support].reverse().map(request => `<article class="card support-card"><div class="support-heading">${badge(helpLabels[request.reason], 'warm')}<small>${request.status === 'open' ? '等你回应' : request.status === 'resolved' ? '孩子已确认收到' : '已回应'}</small></div><h3>${esc(task(request.taskId)?.title || '学习任务')}</h3>${request.detail ? `<p>孩子说：“${esc(request.detail)}”</p>` : ''}${request.response ? `<blockquote>你的回复：${esc(request.response)}</blockquote>` : ''}<div class="task-card-bottom"><small>${request.date} · 孩子主动分享</small>${request.status === 'open' ? `<button class="small-primary" data-action="respond-help" data-id="${request.id}">回应一下${icon('arrow-right')}</button>` : ''}</div></article>`).join('') : blank('目前没有新的求助', '让孩子知道，遇到困难可以来找你。')}</div>${section('一张今天的陪伴卡')}<article class="card coaching-card"><h3>${card.title}</h3><p>${card.observation}</p><blockquote>${card.question}</blockquote><p>${card.action}</p><small>${card.source}</small></article><button class="coach-teaser" data-action="chat">${icon('sparkles')}<span><strong>不知道怎么开口？</strong><small>把情境说给小树，整理沟通思路。</small></span>${icon('chevron-right')}</button>${section('留给自己的观察', 'parent-note', '记一笔')}<p class="caption">这些观察不展示在学生界面；体验版可自由切换角色，不提供私密账户隔离。</p>${state.parentNotes.slice(-3).reverse().map(note => `<article class="reflection-card"><span class="eyebrow">${note.date} · 家长观察</span><p>${esc(note.text)}</p></article>`).join('')}`;
@@ -119,7 +123,7 @@ function render() {
   else {
     const pages = view.role === 'student' ? { today: studentToday, habits: studentHabits, growth, profile, focus: focusScreen } : { today: parentToday, plans: parentPlans, coach: parentCoach, profile };
     if (!pages[view.tab]) view.tab = 'today';
-    root.innerHTML = `<div class="app-status"><span>${icon('sprout')}小树<span class="status-divider">/</span>${view.role === 'student' ? '学生端' : '家长端'}</span><button data-action="about">体验家庭 · 同机共享${navigator.onLine === false ? ' · 离线' : ''}</button></div><main id="main" class="screen ${view.tab === 'focus' ? 'focus-screen' : ''}">${pages[view.tab]()}</main>${view.tab !== 'focus' ? tabs() : ''}`;
+    root.innerHTML = `<div class="app-status"><span>${icon('sprout')}小树<span class="status-divider">/</span>${view.role === 'student' ? '学生端' : '家长端'}</span><button data-action="about">体验家庭 · 同机共享${navigator.onLine === false ? ' · 离线' : ''}</button></div><main id="main" class="screen ${view.tab === 'focus' ? 'focus-screen' : ''}">${pages[view.tab]()}${view.role === 'parent' && view.tab === 'today' ? sharedReflections() : ''}</main>${view.tab !== 'focus' ? tabs() : ''}`;
   }
   icons();
 }

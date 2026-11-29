@@ -1,4 +1,4 @@
-const CACHE = 'littletree-mobile-2cea09e9517c';
+const CACHE = 'littletree-mobile-9fe9fb96b938';
 const ROOT = new URL('./', self.location.href);
 const ASSETS = ['index.html', 'app.js', 'domain.js', 'app.css', 'lucide.min.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(path => new URL(path, ROOT).href)))));
