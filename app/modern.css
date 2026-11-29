@@ -276,6 +276,48 @@ legend { color: #5d7d69; font-size: 13px; }
   .screen-header h1 { font-size: 24px; }
   .student-hero > div:first-child { width: 100%; }
 }
+.primary-role { background: #eef7f2 !important; border-color: #cfe3d6 !important; }
+.participation-card { padding: 18px; border: 1px solid #dce7df; border-radius: 13px; background: #fff; margin-bottom: 15px; }
+.participation-heading { display: flex; align-items: center; gap: 10px; }
+.participation-heading > span { color: var(--green); background: #eef6f0; width: 37px; height: 39px; display: grid; place-items: center; border-radius: 9px; }
+.participation-heading > div { flex: 1; }
+.participation-heading strong { display: block; font-size: 15px; }
+.participation-heading small { display: block; font-size: 11px; line-height: 1.8; color: #748879; margin-top: 4px; }
+.participation-card > p { font-size: 12px; color: #6d8274; line-height: 1.8; margin: 13px 0 16px; }
+.participation-card .two-actions { gap: 8px; }
+.participation-card .two-actions > button { font-size: 12px; min-height: 44px; padding: 10px 8px; }
+.source-caption { display: block; margin-top: 13px; font-size: 10px; line-height: 1.8; color: #7b9180; }
+.device-options { display: flex; flex-direction: column; gap: 11px; margin-bottom: 24px; }
+.device-option { display: flex; align-items: flex-start; gap: 10px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 17px 13px; cursor: pointer; }
+.device-option:has(input:checked) { background: #f2f8f4; border-color: #aecfbb; }
+.device-option input { width: 17px; height: 17px; margin: 3px 0 0; flex-shrink: 0; accent-color: var(--green); }
+.device-option-icon { color: #6b8d77; }
+.device-option-icon svg { width: 20px; height: 20px; }
+.device-option strong { display: block; font-size: 13px; color: #42634e; }
+.device-option small { display: block; margin-top: 7px; font-size: 11px; line-height: 1.85; color: #778c7c; }
+.watch-status { margin-top: 24px; }
+.watch-status > div:first-child { display: flex; align-items: center; gap: 9px; color: #7b957f; margin-bottom: 18px; }
+.watch-status > p { font-size: 12px; color: #748d7a; margin-top: 11px; }
+.watch-preview { width: 185px; margin: 22px auto; padding: 24px 17px; background: #f6f9f6; border: 7px solid #415c4b; border-radius: 33px; display: flex; flex-direction: column; gap: 9px; }
+.watch-preview strong { font-size: 13px; text-align: center; margin-bottom: 5px; }
+.watch-preview span { display: block; font-size: 11px; text-align: center; padding: 10px 5px; background: #e7f0e9; border-radius: 8px; color: #65846d; }
+.handoff-shell { padding: 8px 0 32px; }
+.handoff-shell h1 { font-size: 26px; line-height: 1.5; margin: 25px 0 14px; }
+.handoff-shell > p { font-size: 14px; color: #6d8675; line-height: 1.9; }
+.handoff-shell > .rounded-symbol { margin-top: 45px; }
+.handoff-progress { display: flex; gap: 8px; margin: 25px 0 20px; }
+.handoff-progress span { flex: 1; height: 4px; background: #e2e9e4; border-radius: 5px; }
+.handoff-progress .active { background: #7aaf8c; }
+.handoff-choices { display: flex; flex-direction: column; gap: 11px; margin-top: 25px; }
+.handoff-choices button { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px; min-height: 60px; font-size: 16px; background: #fff; border: 1px solid #dce7df; border-radius: 13px; text-align: left; color: #486c53; }
+.handoff-choices svg { width: 16px; height: 16px; color: #91aa98; }
+.handoff-summary { padding: 23px; background: #fff; border: 1px solid var(--line); border-radius: 15px; margin: 20px 0; }
+.handoff-summary p { font-size: 17px; line-height: 2.2; color: #55785e; }
+.offline-task-action { border-top: 1px solid #e8ede9; display: flex; align-items: center; gap: 7px; width: 100%; min-height: 43px; font-size: 11px; color: #738d7a; margin-top: 12px; padding: 12px 0 0; text-align: left; }
+.offline-task-action svg { width: 15px; height: 15px; }
+.offline-task-action svg:last-child { margin-left: auto; }
+.assisted-plan { margin-top: 20px; background: #f7faf8; }
+.assisted-plan > p { font-size: 12px; line-height: 1.9; color: #728b79; margin-top: 10px; }
 @media(max-width: 360px) {
   .onboarding { padding-left: 23px; padding-right: 23px; }
   .intro-copy { margin-top: 38px; }

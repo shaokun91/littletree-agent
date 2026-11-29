@@ -1,10 +1,11 @@
 import { energyLabels, parentMoodLabels, issueLabels, supportLabels, latestDaily, suggestPlan, planInputKey, taskVersion } from './planning.js';
+import { deviceModes, sourceLabel } from './participation.js';
 
 export const STORE_KEY = 'littletree-mobile-family-v1';
 export const VIEW_KEY = 'littletree-mobile-view-v1';
 export const localDay = (clock = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(clock));
 export const newId = () => crypto.randomUUID();
-export const moodLabels = { ready: '准备好了', okay: '平平常常', tired: '有点累', worried: '有点担心' };
+export const moodLabels = { ready: '准备好了', okay: '平平常常', tired: '有点累', worried: '有点担心', unknown: '暂时不想说' };
 export const helpLabels = { unclear: '题目没读懂', first: '不知道先做哪一步', tired: '想休息一下', materials: '缺少材料', change: '想调整计划' };
 export const habits = [
   { id: 'start', icon: 'sunrise', title: '自己开始', description: '选一件小事，迈出第一步。', student: '开始前选好任务，把需要的东西准备好。', parent: '提前准备环境，按约定提醒一次，留给孩子开始的空间。', prompt: '这次是什么帮助你开始的？' },
@@ -24,7 +25,7 @@ export function createFamily(clock = Date.now(), demo = true) {
   return {
     version: 1,
     demo,
-    family: { name: demo ? '林间小家' : '我的小家', child: demo ? '小满' : '小朋友', grade: '小学三年级', parent: demo ? '妈妈' : '家长', agreement: '先听一听，再一起想办法' },
+    family: { name: demo ? '林间小家' : '我的小家', child: demo ? '小满' : '小朋友', grade: '小学三年级', parent: demo ? '妈妈' : '家长', agreement: '先听一听，再一起想办法', deviceMode: 'shared', watchModel: '' },
     habit: { id: 'start', proposed: null, activeSince: date },
     tasks: demo ? [
       { id: 'sample-reading', title: '读几页喜欢的书', subject: '阅读', date, time: '17:30', minutes: 10, firstStep: '选一本书，翻到想读的一页', state: 'ready', createdBy: 'family', createdAt: clock, note: '虚构示例，可自由调整', reminders: [] },
@@ -39,6 +40,7 @@ export function createFamily(clock = Date.now(), demo = true) {
     messages: [],
     dailyEntries: [],
     actionPlans: [],
+    childObservations: [],
     updatedAt: clock
   };
 }
@@ -51,11 +53,28 @@ export function validateStored(value) {
   for (const task of value.tasks) {
     if (!task || typeof task.id !== 'string' || typeof task.title !== 'string' || !isDay(task.date) || !['proposed', 'ready', 'done', 'declined', 'archived'].includes(task.state)) throw new Error('计划记录格式异常');
   }
-  for (const key of ['dailyEntries', 'actionPlans']) {
+  for (const key of ['dailyEntries', 'actionPlans', 'childObservations']) {
     if (value[key] === undefined) value[key] = [];
     if (!Array.isArray(value[key]) || value[key].length > 10000) throw new Error('成长方案记录格式异常');
   }
+  if (!value.family.deviceMode) value.family.deviceMode = 'shared';
+  if (!deviceModes[value.family.deviceMode]) throw new Error('家庭设备模式无法识别');
+  if (value.family.watchModel === undefined) value.family.watchModel = '';
   return value;
+}
+
+function appendChildDaily(state, input, clock, source) {
+  if (!moodLabels[input.mood] || !energyLabels[input.energy] || !issueLabels[input.issue]) throw new Error('请选择心情、精力和当前困难，也可以选择暂不确定');
+  const date = localDay(clock);
+  const previous = latestDaily(state, 'student', date);
+  const minutes = input.minutes === '' || input.minutes == null ? null : Number(input.minutes);
+  if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 60)) throw new Error('尝试时长应为 1–60 分钟，也可以暂不设定');
+  if (input.preferredTime && !isTime(input.preferredTime)) throw new Error('请填写有效的希望开始时间');
+  const entry = { id: newId(), role: 'student', date, at: clock, revision: (previous?.revision || 0) + 1, mood: input.mood, energy: input.energy, issue: input.issue, problem: optional(input.problem, 1000), minutes, preferredTime: input.preferredTime || '', shareProblem: input.shareProblem === true, sourceKind: source, recordedBy: source === 'parent_relay' ? 'parent' : 'child', deviceMode: state.family.deviceMode };
+  entry.source = sourceLabel(entry);
+  state.dailyEntries.push(entry);
+  state.checkins = state.checkins.filter(item => item.date !== date);
+  state.checkins.push({ id: newId(), date, mood: entry.mood, at: clock, sourceKind: source, source: entry.source });
 }
 
 export function activeSession(state) {
@@ -80,24 +99,33 @@ export function reduceFamily(state, action, role, clock = Date.now()) {
   const requireRole = needed => { if (role !== needed) throw new Error('请在相应角色中完成这个操作'); };
   const findTask = id => { const task = next.tasks.find(item => item.id === id); if (!task) throw new Error('没有找到这项计划'); return task; };
   const date = localDay(clock);
-  if (action.type === 'daily-entry') {
+  if (action.type === 'device-mode') {
+    requireRole('parent');
+    if (!deviceModes[action.mode]) throw new Error('请选择家庭的设备模式');
+    next.family.deviceMode = action.mode;
+    next.family.watchModel = optional(action.watchModel, 100);
+  } else if (action.type === 'assisted-checkin') {
+    requireRole('parent');
+    if (!['child_shared', 'parent_relay', 'parent_observation'].includes(action.sourceKind)) throw new Error('请说明这份信息来自哪里');
+    if (action.sourceKind === 'parent_observation') {
+      if (!issueLabels[action.issue]) throw new Error('请选择观察到的情况');
+      next.childObservations.push({ id: newId(), date, at: clock, sourceKind: 'parent_observation', role: 'parent', issue: action.issue, problem: text(action.problem, 1000, '具体观察'), deviceMode: next.family.deviceMode });
+    } else {
+      if (action.childConfirmed !== true) throw new Error('请先听孩子表达，再确认按孩子的意思记录；不确定时可记录为家长观察');
+      appendChildDaily(next, action, clock, action.sourceKind);
+    }
+  } else if (action.type === 'daily-entry') {
     const labels = role === 'student' ? moodLabels : parentMoodLabels;
     if (!labels[action.mood] || !energyLabels[action.energy] || !issueLabels[action.issue]) throw new Error('请填写心情、精力和当前困难');
     const previous = latestDaily(next, role, date);
-    const entry = { id: newId(), role, date, at: clock, revision: (previous?.revision || 0) + 1, mood: action.mood, energy: action.energy, issue: action.issue, problem: optional(action.problem, 1000), source: role === 'student' ? '孩子自述' : '家长自述与观察' };
+    const entry = { id: newId(), role, date, at: clock, revision: (previous?.revision || 0) + 1, mood: action.mood, energy: action.energy, issue: action.issue, problem: optional(action.problem, 1000), source: '家长自述与观察', sourceKind: 'parent_self' };
     if (role === 'student') {
-      entry.minutes = Number(action.minutes);
-      if (!Number.isInteger(entry.minutes) || entry.minutes < 1 || entry.minutes > 60) throw new Error('愿意先尝试的时间应为 1–60 分钟');
-      if (action.preferredTime && !isTime(action.preferredTime)) throw new Error('请填写有效的希望开始时间');
-      entry.preferredTime = action.preferredTime || '';
-      entry.shareProblem = action.shareProblem === true;
-      next.checkins = next.checkins.filter(item => item.date !== date);
-      next.checkins.push({ id: newId(), date, mood: entry.mood, at: clock, source: '孩子自述' });
+      appendChildDaily(next, action, clock, 'child_direct');
     } else {
       if (!supportLabels[action.support]) throw new Error('请选择今天能提供的支持');
       entry.support = action.support;
+      next.dailyEntries.push(entry);
     }
-    next.dailyEntries.push(entry);
   } else if (action.type === 'generate-plan') {
     requireRole('parent');
     if (next.actionPlans.some(plan => plan.date === date && ['active', 'review'].includes(plan.status))) throw new Error('今天已有试行方案，请先回顾或暂停，再制定下一版。');
@@ -125,13 +153,19 @@ export function reduceFamily(state, action, role, clock = Date.now()) {
     plan.suggestedTask = task;
     plan.status = 'offered';
     plan.offeredAt = clock;
-  } else if (action.type === 'accept-plan' || action.type === 'decline-plan') {
-    requireRole('student');
+  } else if (['accept-plan', 'decline-plan', 'record-plan-agreement'].includes(action.type)) {
+    const assisted = action.type === 'record-plan-agreement';
+    if (assisted) {
+      requireRole('parent');
+      if (action.childConfirmed !== true || !['agree', 'adjust'].includes(action.decision)) throw new Error('请先与孩子商量，再记录孩子的明确意见');
+    } else requireRole('student');
+    const accepting = assisted ? action.decision === 'agree' : action.type === 'accept-plan';
     const plan = next.actionPlans.find(item => item.id === action.id);
     if (!plan) throw new Error('方案不存在');
-    if (action.type === 'accept-plan' && ['active', 'review', 'reviewed'].includes(plan.status)) return state;
+    if (accepting && ['active', 'review', 'reviewed'].includes(plan.status)) return state;
     if (plan.status !== 'offered') throw new Error('这份方案已经处理过了');
-    if (action.type === 'decline-plan') { plan.status = 'declined'; plan.childResponse = optional(action.reason, 400); }
+    plan.agreementSource = assisted ? 'parent_relay' : 'child_direct';
+    if (!accepting) { plan.status = 'declined'; plan.childResponse = optional(action.reason, 400); }
     else {
       if (plan.date !== date || plan.sourceKey !== planInputKey(next, date)) throw new Error('你们的状态已有更新，请家长根据新记录调整方案');
       const original = plan.targetTaskId ? findTask(plan.targetTaskId) : null;
@@ -152,11 +186,15 @@ export function reduceFamily(state, action, role, clock = Date.now()) {
     const index = Number(action.index);
     if (!plan || !['active', 'review'].includes(plan.status) || !Number.isInteger(index) || index < 0 || index >= plan.parentSteps.length) throw new Error('目前不能更新这项配合行动');
     plan.parentDone = plan.parentDone.includes(index) ? plan.parentDone.filter(item => item !== index) : [...plan.parentDone, index];
-  } else if (action.type === 'plan-feedback') {
+  } else if (action.type === 'plan-feedback' || action.type === 'record-child-feedback') {
+    const assisted = action.type === 'record-child-feedback';
+    if (assisted) { requireRole('parent'); if (action.childConfirmed !== true) throw new Error('请按孩子的实际表达记录，不替孩子评价'); }
+    const feedbackRole = assisted ? 'student' : role;
     const plan = next.actionPlans.find(item => item.id === action.id);
     if (!plan || !['review', 'reviewed'].includes(plan.status)) throw new Error('先结束一次方案任务，再记录双方回顾');
+    if (assisted && plan.feedback.student && plan.feedback.student.sourceKind !== 'parent_relay') throw new Error('孩子已经有自己的反馈，请由孩子更新；家长可以补充自己的回顾');
     if (!['helpful', 'same', 'hard'].includes(action.rating)) throw new Error('请选择本次感受');
-    plan.feedback[role] = { rating: action.rating, note: text(action.note, 600, '回顾'), share: role === 'student' ? action.share === true : false, at: clock };
+    plan.feedback[feedbackRole] = { rating: action.rating, note: text(action.note, 600, '回顾'), share: feedbackRole === 'student' ? assisted || action.share === true : false, sourceKind: assisted ? 'parent_relay' : role === 'student' ? 'child_direct' : 'parent_self', at: clock };
     if (plan.feedback.student && plan.feedback.parent) plan.status = 'reviewed';
   } else if (action.type === 'cancel-plan') {
     requireRole('parent');
@@ -179,17 +217,38 @@ export function reduceFamily(state, action, role, clock = Date.now()) {
     const task = { id: newId(), title: text(action.title, 60, '任务名称'), firstStep: text(action.firstStep, 160, '第一步'), minutes, date: action.date, time: action.time, subject: action.subject, state: role === 'parent' ? 'proposed' : 'ready', createdBy: role, note: optional(action.note), createdAt: clock, reminders: [] };
     if (taskClashes(next, task).length) throw new Error('这个时间已有安排，试着换个开始时间。');
     next.tasks.push(task);
-  } else if (action.type === 'accept-task' || action.type === 'decline-task') {
-    requireRole('student');
+  } else if (['accept-task', 'decline-task', 'record-task-response'].includes(action.type)) {
+    const assisted = action.type === 'record-task-response';
+    if (assisted) {
+      requireRole('parent');
+      if (action.childConfirmed !== true || !['agree', 'adjust'].includes(action.decision)) throw new Error('请先问过孩子，再记录孩子的意见');
+    } else requireRole('student');
     const task = findTask(action.id);
     if (task.state !== 'proposed') throw new Error('这项提议已经处理过了');
-    task.state = action.type === 'accept-task' ? 'ready' : 'declined';
+    task.state = (assisted ? action.decision === 'agree' : action.type === 'accept-task') ? 'ready' : 'declined';
+    task.responseSource = assisted ? 'parent_relay' : 'child_direct';
     task.response = optional(action.reason, 300);
     task.respondedAt = clock;
   } else if (action.type === 'archive-task') {
     const task = findTask(action.id);
     if (activeSession(next)?.taskId === task.id) throw new Error('先结束当前学习，再移除计划');
     task.state = 'archived';
+  } else if (action.type === 'offline-session') {
+    requireRole('parent');
+    if (!['parent_relay', 'parent_observation'].includes(action.sourceKind)) throw new Error('请选择本次记录的来源');
+    if (action.sourceKind === 'parent_relay' && action.childConfirmed !== true) throw new Error('请按孩子的实际表达记录；不确定时可记为家长观察');
+    if (activeSession(next)) throw new Error('还有 App 内计时未结束，请先结束，避免重复计算');
+    const task = findTask(action.id);
+    if (task.state !== 'ready' || task.date > date) throw new Error('请选择已约定且日期不晚于今天的任务');
+    if (!['done', 'partial'].includes(action.outcome) || !['self', 'parent', 'app', 'unknown'].includes(action.promptedBy)) throw new Error('请选择执行情况与开始方式，不清楚时选择“不确定”');
+    const minutes = action.minutes === '' || action.minutes == null ? null : Number(action.minutes);
+    if (minutes !== null && (!Number.isFinite(minutes) || minutes < 0 || minutes > 240)) throw new Error('估计用时填写 0–240 分钟，也可以不填写');
+    const plan = task.planId ? next.actionPlans.find(item => item.id === task.planId) : null;
+    if (plan && plan.status !== 'active') throw new Error('这份方案已进入回顾，请先共同调整');
+    const session = { id: newId(), taskId: task.id, date, status: 'finished', channel: 'offline', sourceKind: action.sourceKind, startedAt: null, firstStartedAt: null, endedAt: clock, recordedAt: clock, elapsedMs: minutes === null ? 0 : minutes * 60000, elapsedKnown: minutes !== null, promptedBy: action.promptedBy, outcome: action.outcome, reflection: text(action.reflection, 500, '执行记录'), checked: action.checked === true, help: [] };
+    if (plan) { session.planId = plan.id; plan.status = 'review'; plan.sessionId = session.id; }
+    next.sessions.push(session);
+    if (action.outcome === 'done') { task.state = 'done'; task.completedAt = clock; }
   } else if (action.type === 'start') {
     requireRole('student');
     if (activeSession(next)) throw new Error('先回到正在进行的小任务');
@@ -197,7 +256,7 @@ export function reduceFamily(state, action, role, clock = Date.now()) {
     if (task.state !== 'ready') throw new Error('请先同意计划，或选择还没完成的任务');
     if (task.date !== date) throw new Error('请从今天的任务开始');
     if (!['self', 'app', 'parent'].includes(action.promptedBy)) throw new Error('请选择这次开始的方式');
-    next.sessions.push({ id: newId(), taskId: task.id, date, status: 'running', startedAt: clock, firstStartedAt: clock, elapsedMs: 0, targetSeconds: task.minutes * 60, promptedBy: action.promptedBy, help: [] });
+    next.sessions.push({ id: newId(), taskId: task.id, date, status: 'running', sourceKind: 'child_direct', channel: 'app', elapsedKnown: true, startedAt: clock, firstStartedAt: clock, elapsedMs: 0, targetSeconds: task.minutes * 60, promptedBy: action.promptedBy, help: [] });
     if (task.planId) {
       const plan = next.actionPlans.find(item => item.id === task.planId);
       if (plan && !['active'].includes(plan.status)) throw new Error('这份方案已进入回顾或暂停，请先共同调整');
@@ -251,9 +310,9 @@ export function reduceFamily(state, action, role, clock = Date.now()) {
     requireRole('student');
     if (!moodLabels[action.mood]) throw new Error('请选择此刻的状态');
     next.checkins = next.checkins.filter(item => item.date !== date);
-    next.checkins.push({ id: newId(), date, mood: action.mood, at: clock, source: '孩子自述' });
+    next.checkins.push({ id: newId(), date, mood: action.mood, at: clock, sourceKind: 'child_direct', source: '孩子直接填写' });
     const daily = latestDaily(next, 'student', date);
-    if (daily) next.dailyEntries.push({ ...daily, id: newId(), at: clock, mood: action.mood, revision: daily.revision + 1 });
+    if (daily) next.dailyEntries.push({ ...daily, id: newId(), at: clock, mood: action.mood, revision: daily.revision + 1, sourceKind: 'child_direct', source: '孩子直接填写' });
   } else if (action.type === 'propose-habit') {
     requireRole('parent');
     if (!habits.some(habit => habit.id === action.id)) throw new Error('没有这个习惯目标');
@@ -273,7 +332,7 @@ export function reduceFamily(state, action, role, clock = Date.now()) {
     next.reviews.push({ id: newId(), date, keep: text(action.keep, 500, '想保留的事'), change: optional(action.change, 500), at: clock });
   } else if (action.type === 'settings') {
     requireRole('parent');
-    next.family = { name: text(action.name, 30, '家庭昵称'), child: text(action.child, 20, '孩子昵称'), parent: text(action.parent, 20, '家长称呼'), grade: text(action.grade, 30, '学段'), agreement: text(action.agreement, 100, '共同约定') };
+    next.family = { ...next.family, name: text(action.name, 30, '家庭昵称'), child: text(action.child, 20, '孩子昵称'), parent: text(action.parent, 20, '家长称呼'), grade: text(action.grade, 30, '学段'), agreement: text(action.agreement, 100, '共同约定') };
   } else if (action.type === 'message') {
     next.messages.push({ id: newId(), from: role, content: text(action.content, 1000, '问题'), date, at: clock });
     next.messages.push({ id: newId(), from: 'coach', to: role, content: coachReply(action.content, next, role, clock), date, at: clock });
@@ -288,16 +347,18 @@ export function report(state, clock = Date.now()) {
   const dates = Array.from({ length: 7 }, (_, index) => localDay(clock - (6 - index) * 86400000));
   const sessions = state.sessions.filter(session => session.status === 'finished' && dates.includes(session.date));
   const started = state.sessions.filter(session => dates.includes(session.date));
-  const ownStarts = started.filter(session => session.promptedBy === 'self').length;
+  const ownStarts = started.filter(session => session.promptedBy === 'self' && session.sourceKind !== 'parent_observation').length;
+  const knownStarts = started.filter(session => session.promptedBy !== 'unknown' && session.sourceKind !== 'parent_observation').length;
+  const observedStarts = started.filter(session => session.sourceKind === 'parent_observation').length;
   const tasks = state.tasks.filter(task => task.date === date && !['archived', 'declined'].includes(task.state));
-  return { dates, todayTasks: tasks, doneToday: tasks.filter(task => task.state === 'done').length, openHelp: state.support.filter(item => item.status === 'open'), sessions, starts: started.length, ownStarts, checks: sessions.filter(session => session.checked).length, minutes: Math.round(sessions.reduce((sum, session) => sum + session.elapsedMs, 0) / 60000), selfRate: started.length ? Math.round(ownStarts / started.length * 100) : null, mood: state.checkins.find(item => item.date === date)?.mood || null };
+  return { dates, todayTasks: tasks, doneToday: tasks.filter(task => task.state === 'done').length, openHelp: state.support.filter(item => item.status === 'open'), sessions, starts: started.length, knownStarts, observedStarts, ownStarts, checks: sessions.filter(session => session.checked).length, minutes: Math.round(sessions.reduce((sum, session) => sum + session.elapsedMs, 0) / 60000), selfRate: knownStarts ? Math.round(ownStarts / knownStarts * 100) : null, mood: state.checkins.find(item => item.date === date)?.mood || null };
 }
 export function coachingCard(state, clock = Date.now()) {
   const summary = report(state, clock);
   const open = summary.openHelp.at(-1);
   if (open) return { title: '先接住这次求助', observation: `孩子主动选择了「${helpLabels[open.reason]}」。`, question: open.reason === 'tired' ? '「想先休息一下，还是把任务变小一点？」' : '「可以带我看看，你卡在哪一步了吗？」', action: '先听孩子描述，再共同选择一个小调整。不要根据一次求助判断能力或性格。', source: '根据孩子主动提交的求助 · 通用沟通提示' };
-  if (summary.mood === 'tired' || summary.mood === 'worried') return { title: '今天可以轻一点', observation: `孩子今天选择了「${moodLabels[summary.mood]}」。这是当下自述，不是评估。`, question: '「今天哪一件事最让你挂心？我们可以怎么调整？」', action: '和孩子商量是否缩小任务或调整顺序，先不要增加提醒频率。', source: '根据今日状态 · 通用沟通提示' };
-  return { title: summary.ownStarts ? '看见开始的那一小步' : '把第一步留给孩子', observation: summary.starts ? `最近 7 天记录了 ${summary.starts} 次开始，其中 ${summary.ownStarts} 次由孩子选择“自己想开始”。` : '还没有真实的开始记录。先共同选一个容易开始的小目标。', question: '「你想先做哪一件？需要我帮你准备什么？」', action: '约定好之后留出空间。观察具体过程，再一起决定下次是否需要提醒。', source: '根据本机记录 · 不作教育效果推断' };
+  if (summary.mood === 'tired' || summary.mood === 'worried') return { title: '今天可以轻一点', observation: `今天记录的状态是「${moodLabels[summary.mood]}」。这是当下反馈，不是评估。`, question: '「今天哪一件事最让你挂心？我们可以怎么调整？」', action: '和孩子商量是否缩小任务或调整顺序，先不要增加提醒频率。', source: `来源：${sourceLabel(state.checkins.find(item => item.date === localDay(clock)))} · 通用沟通提示` };
+  return { title: summary.ownStarts ? '看见开始的那一小步' : '把第一步留给孩子', observation: summary.starts ? `最近 7 天有 ${summary.starts} 次尝试记录，其中 ${summary.ownStarts} 次标注为孩子填写或口述的自主开始；另有 ${summary.observedStarts} 次家长观察。` : '还没有真实的开始记录。先共同选一个容易开始的小目标。', question: '「你想先做哪一件？需要我帮你准备什么？」', action: '约定好之后留出空间。观察具体过程，再一起决定下次是否需要提醒。', source: '根据本机记录 · 不作教育效果推断' };
 }
 export function coachReply(message, state, role, clock = Date.now()) {
   if (/(不想活|自杀|自残|被虐待|伤害自己|窒息|昏迷)/.test(message)) return '这件事需要马上找人一起面对。如果你或孩子可能处于危险中，请立即联系当地紧急服务和可信赖的成年人；如果监护人可能是伤害来源，找其他可信赖的大人或儿童保护渠道。小树无法提供实时监护或代为报警。';

@@ -1,4 +1,6 @@
-export const energyLabels = { low: '精力有点低', steady: '精力还可以', high: '精力很充足' };
+import { sourceLabel, latestObservation, deviceModes } from './participation.js';
+
+export const energyLabels = { low: '精力有点低', steady: '精力还可以', high: '精力很充足', unknown: '还不确定' };
 export const parentMoodLabels = { calm: '比较平静', tired: '有点疲惫', worried: '有些担心', frustrated: '有点着急' };
 export const issueLabels = { start: '开始有点难', amount: '事情有点多', understand: '有些地方不会', distraction: '容易被打断', check: '做完忘了检查', okay: '暂时没有困难', unsure: '还说不清楚' };
 export const supportLabels = { independent: '今天较忙，先提供环境和材料', brief: '可以短暂陪孩子开始', together: '可以一起看一处具体困难' };
@@ -19,7 +21,7 @@ export function planInputKey(state, date) {
   const child = latestDaily(state, 'student', date);
   const parent = latestDaily(state, 'parent', date);
   const recent = state.sessions.filter(session => session.status === 'finished').slice(-5).map(session => [session.id, session.outcome, session.checked]);
-  return JSON.stringify([child?.id || null, parent?.id || null, state.checkins.find(entry => entry.date === date)?.at || null, recent]);
+  return JSON.stringify([child?.id || null, parent?.id || null, state.checkins.find(entry => entry.date === date)?.at || null, recent, latestObservation(state, date)?.id || null, state.family.deviceMode || 'shared']);
 }
 export function taskVersion(task) {
   return task ? JSON.stringify([task.id, task.title, task.date, task.time, task.minutes, task.firstStep, task.state]) : null;
@@ -36,25 +38,28 @@ const strategies = {
 export function suggestPlan(state, date, clock = Date.now(), question = '') {
   const student = latestDaily(state, 'student', date);
   const parent = latestDaily(state, 'parent', date);
+  const observation = latestObservation(state, date);
   const legacy = state.checkins.find(entry => entry.date === date);
-  const sensitive = [question, student?.problem, parent?.problem].filter(Boolean).join(' ');
+  const sensitive = [question, student?.problem, parent?.problem, observation?.problem].filter(Boolean).join(' ');
   if (/(自杀|自残|不想活|伤害自己|被虐待|呼吸困难|昏迷|窒息)/.test(sensitive)) throw new Error('这可能涉及即时安全，请先联系当地紧急服务、可信赖的成年人或专业人员。小树暂不生成学习任务，也不能代为报警。');
   if (/(诊断|抑郁症|多动症|ADHD|用药|药量|停药|处方)/i.test(sensitive)) throw new Error('这些内容需要由专业人员评估。请先整理具体情况用于咨询，本次不将它自动转换为学习方案。');
   const evidence = [];
   const uncertainty = [];
-  if (!student) uncertainty.push('孩子还没有填写今天的完整状态；先询问孩子，不把家长观察当作孩子的感受。');
+  if (!student) uncertainty.push('今天还没有孩子直接表达或口述的状态；可以线下询问，不要求孩子自己使用手机。家长观察不代表孩子自述。');
   if (!parent) uncertainty.push('家长尚未填写今天的支持条件，方案中的陪伴方式需要核对。');
-  if (student) evidence.push({ role: 'shared', label: `孩子今日自述：${energyLabels[student.energy]}；${issueLabels[student.issue]}`, date: student.date });
+  if (student) evidence.push({ role: 'shared', label: `${sourceLabel(student)}：${energyLabels[student.energy]}；${issueLabels[student.issue]}`, date: student.date });
   if (student?.problem && student.shareProblem) evidence.push({ role: 'shared', label: `孩子选择分享的问题：${student.problem}`, date: student.date });
   if (parent) {
     evidence.push({ role: 'parent', label: `家长今日观察：${issueLabels[parent.issue]}；${parentMoodLabels[parent.mood]}`, date: parent.date });
     if (parent.problem) evidence.push({ role: 'parent', label: `家长的问题：${parent.problem}`, date: parent.date });
   }
+  if (observation) evidence.push({ role: 'parent', label: `家长观察（未经孩子确认）：${issueLabels[observation.issue]}。${observation.problem}`, date: observation.date });
+  evidence.push({ role: 'shared', label: `参与方式：${deviceModes[state.family.deviceMode || 'shared'].title}。${state.family.deviceMode === 'watch' ? '手表未连接，当前先用共用设备或家长转述。' : '方案不要求孩子拥有个人手机。'}`, date });
   if (question) evidence.push({ role: 'parent', label: `本次希望解决：${question}`, date });
   const mood = student?.mood || legacy?.mood;
-  let issue = student?.issue && !['okay', 'unsure'].includes(student.issue) ? student.issue : parent?.issue;
+  let issue = student?.issue && !['okay', 'unsure'].includes(student.issue) ? student.issue : observation?.issue || parent?.issue;
   if (!issue || ['okay', 'unsure'].includes(issue)) {
-    const concern = `${question} ${parent?.problem || ''}`;
+    const concern = `${question} ${parent?.problem || ''} ${observation?.problem || ''}`;
     issue = /不会|不懂|题意|求助/.test(concern) ? 'understand' : /太多|做不完/.test(concern) ? 'amount' : /分心|打断/.test(concern) ? 'distraction' : /检查|粗心/.test(concern) ? 'check' : 'start';
   }
   if (student?.issue === 'okay' && parent && !['okay', 'unsure'].includes(parent.issue)) uncertainty.push('双方对困难的感受不同，请先一起确认需要解决的是什么。');
@@ -65,7 +70,7 @@ export function suggestPlan(state, date, clock = Date.now(), question = '') {
   const recent = state.sessions.filter(session => session.status === 'finished' && recentDates.includes(session.date)).slice(-5);
   const partial = recent.filter(session => session.outcome === 'partial').length;
   const previous = [...(state.actionPlans || [])].reverse().find(plan => plan.status === 'reviewed' && recentDates.includes(plan.date));
-  if (previous?.feedback.student) evidence.push({ role: 'shared', label: `上次方案中，孩子反馈「${{ helpful: '有帮助', same: '暂时差不多', hard: '还是有些难' }[previous.feedback.student.rating]}」。`, date: previous.date });
+  if (previous?.feedback.student) evidence.push({ role: 'shared', label: `上次方案中，${sourceLabel(previous.feedback.student)}：「${{ helpful: '有帮助', same: '暂时差不多', hard: '还是有些难' }[previous.feedback.student.rating]}」。`, date: previous.date });
   if (previous?.feedback.parent) evidence.push({ role: 'parent', label: `上次家长反馈：${previous.feedback.parent.note}`, date: previous.date });
   if (recent.length) evidence.push({ role: 'shared', label: `最近 7 天中的 ${recent.length} 次结束记录：${partial} 次选择只做了一部分。`, date });
   const target = [...state.tasks].filter(task => ['ready', 'proposed'].includes(task.state) && task.date >= date && !state.sessions.some(session => session.taskId === task.id && ['running', 'paused'].includes(session.status))).sort((left, right) => `${left.date} ${left.time}`.localeCompare(`${right.date} ${right.time}`))[0] || null;
