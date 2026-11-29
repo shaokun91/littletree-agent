@@ -1,4 +1,5 @@
 import { STORE_KEY, VIEW_KEY, createFamily, validateStored, reduceFamily, report, coachingCard, habits, moodLabels, helpLabels, localDay, activeSession, elapsedSeconds } from './domain.js';
+import { energyLabels, parentMoodLabels, issueLabels, supportLabels, planStatusLabels, latestDaily, latestPlan, visibleDaily } from './planning.js';
 
 const root = document.querySelector('#app');
 const dialogRoot = document.querySelector('#dialog-root');
@@ -13,6 +14,8 @@ let installPrompt;
 let registration;
 let updateAvailable = false;
 let updateRequested = false;
+let selectedPlanId = null;
+let journalScope = 'self';
 const day = () => localDay();
 const dateLabel = value => new Date(`${value}T12:00:00+08:00`).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long', timeZone: 'Asia/Shanghai' });
 const clockLabel = seconds => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
@@ -100,12 +103,42 @@ function sharedReflections() {
   if (!state.reviews.length) return '';
   return `${section('孩子想保留和调整的事')}${state.reviews.slice(-3).reverse().map(review => `<article class="reflection-card"><span class="eyebrow">${review.date} · 孩子主动分享</span><h3>想保留：${esc(review.keep)}</h3>${review.change ? `<p>想调整：${esc(review.change)}</p>` : ''}</article>`).join('')}`;
 }
+function dailyCard() {
+  const own = latestDaily(state, view.role, day());
+  const counterpart = latestDaily(state, view.role === 'parent' ? 'student' : 'parent', day());
+  const mood = own ? (view.role === 'student' ? moodLabels : parentMoodLabels)[own.mood] : '';
+  const plan = latestPlan(state);
+  return `<section class="daily-journal-card"><div class="daily-card-heading"><span class="daily-icon">${icon('notebook-pen')}</span><div><h2>${view.role === 'student' ? '先说说今天的自己' : '今天，你也值得被关心'}</h2><p>${own ? `${mood} · ${energyLabels[own.energy]}` : '心情、精力、小困难，简单说几句就好。'}</p></div></div><div class="daily-card-footer"><span>${counterpart ? '另一端今天也有记录' : '可以先记录自己，不必等另一端'}</span><button class="small-primary" data-action="daily-entry">${own ? '更新今天' : '写下今天'}${icon('arrow-right')}</button></div><button class="text-action" data-action="daily-history">看看最近的记录${icon('chevron-right')}</button></section>${view.role === 'parent' ? `<button class="plan-entry" data-action="generate-plan"><span>${icon('sparkles')}</span><div><strong>${plan && ['active', 'review'].includes(plan.status) && plan.date === day() ? '继续这份行动方案' : '把今天的反馈，变成可执行方案'}</strong><small>结合双方状态与近期执行记录 · 本地规则版</small></div>${icon('chevron-right')}</button>` : ''}${plan && (view.role === 'parent' || ['offered', 'active', 'review', 'reviewed', 'declined'].includes(plan.status)) ? `<button class="current-plan-card" data-action="show-plan" data-id="${plan.id}"><div>${badge(planStatusLabels[plan.status], plan.status === 'offered' ? 'warm' : '')}<strong>${esc(plan.title)}</strong><small>${esc(plan.goal)}</small></div>${icon('arrow-up-right')}</button>` : ''}`;
+}
+function dailyHistory() {
+  const role = view.role === 'parent' && journalScope === 'student' ? 'student' : view.role;
+  const entries = [...state.dailyEntries].reverse().filter(entry => entry.role === role);
+  const dates = [...new Set(entries.map(entry => entry.date))];
+  return `${header('每天，都有新的自己', 'DAILY CHECK-IN')}<button class="back-button" data-action="tab" data-id="today">${icon('chevron-left')}回到今天</button>${view.role === 'parent' ? `<div class="journal-tabs"><button class="${journalScope === 'self' ? 'selected' : ''}" data-action="journal-scope" data-id="self">我的状态</button><button class="${journalScope === 'student' ? 'selected' : ''}" data-action="journal-scope" data-id="student">孩子分享的状态</button></div>` : ''}${dates.length ? dates.map(date => {
+    const versions = entries.filter(entry => entry.date === date);
+    const entry = visibleDaily(versions[0], view.role);
+    const mood = (role === 'student' ? moodLabels : parentMoodLabels)[entry.mood];
+    return `<article class="card daily-history-card"><div class="support-heading"><span class="eyebrow">${dateLabel(date)}</span>${badge(`${versions.length} 次记录`)}</div><h3>${mood} · ${energyLabels[entry.energy]}</h3><p>当前困难：${issueLabels[entry.issue]}</p>${entry.minutes ? `<p>愿意先尝试 ${entry.minutes} 分钟${entry.preferredTime ? ` · 希望 ${entry.preferredTime} 开始` : ''}</p>` : `<p>${supportLabels[entry.support]}</p>`}${entry.problem ? `<blockquote>${esc(entry.problem)}</blockquote>` : ''}${entry.hiddenProblem ? '<small>孩子选择暂不分享文字详情，可以温和地询问是否需要帮助。</small>' : ''}<small>${role === 'student' ? '孩子自述' : '家长自述与观察'} · ${role === view.role ? (entry.shareProblem ? '文字也分享给家长' : role === 'student' ? '文字暂不分享给家长' : '个人心情与文字不显示在学生界面') : '按孩子选择的范围展示'}</small>${versions.length > 1 ? `<details><summary>查看当天的较早记录</summary>${versions.slice(1).map(item => { const record = visibleDaily(item, view.role); return `<div class="earlier-entry"><strong>${(role === 'student' ? moodLabels : parentMoodLabels)[record.mood]} · ${energyLabels[record.energy]}</strong><p>${issueLabels[record.issue]}</p>${record.problem ? `<p>${esc(record.problem)}</p>` : ''}</div>`; }).join('')}</details>` : ''}</article>`;
+  }).join('') : blank('还没有记录', '从今天的一句话开始，记录不是打卡任务。')}`;
+}
+function planPage() {
+  const plan = state.actionPlans.find(item => item.id === selectedPlanId) || latestPlan(state);
+  if (!plan || view.role === 'student' && ['draft', 'superseded', 'cancelled'].includes(plan.status)) return `${header('一起制定小方案', 'A PLAN THAT FITS TODAY')}${blank('先听听今天的情况', '在首页写下状态，再由家长发起一份可商量的方案。')}`;
+  const parent = view.role === 'parent';
+  const related = task(plan.taskId || plan.targetTaskId);
+  const feedback = plan.feedback?.[view.role];
+  const stepTitle = parent ? '今天，家长这样配合' : '我可以做的三个小步骤';
+  const steps = parent ? plan.parentSteps : plan.studentSteps;
+  const ratings = { helpful: '有帮助', same: '暂时差不多', hard: '还是有些难' };
+  const showTask = ['draft', 'offered'].includes(plan.status) ? plan.suggestedTask : related || plan.suggestedTask;
+  return `${header('今天的行动方案', 'SMALL ACTIONS, SHARED UNDERSTANDING')}<button class="back-button" data-action="tab" data-id="today">${icon('chevron-left')}回到今天</button><section class="card adaptive-hero">${badge(planStatusLabels[plan.status], 'warm')}<h2>${esc(plan.title)}</h2><p>${esc(plan.goal)}</p><small>本地规则匹配 · 第 ${plan.attempt} 次试行建议</small></section>${plan.childResponse ? `<div class="quote-card">孩子希望调整：${esc(plan.childResponse)}</div>` : ''}<section class="card"><h3>这次具体做什么</h3><div class="plan-task-summary"><strong>${esc(showTask.title)}</strong><span>${showTask.date} · ${esc(showTask.time || '待选择时间')} · ${showTask.minutes} 分钟</span><p>第一步：${esc(showTask.firstStep)}</p></div>${parent && plan.targetTaskId && ['draft', 'offered'].includes(plan.status) ? '<p class="caption">这会在孩子同意后调整现有任务，不额外叠加作业；当前任务尚未改变。</p>' : ''}</section><section class="card"><h3>${stepTitle}</h3><div class="plan-checklist">${steps.map((step, index) => `<div>${parent && ['active', 'review'].includes(plan.status) ? `<button class="step-check ${plan.parentDone.includes(index) ? 'checked' : ''}" data-action="parent-plan-step" data-id="${plan.id}" data-index="${index}" aria-label="${plan.parentDone.includes(index) ? '取消' : '记录'}第 ${index + 1} 项配合行动">${plan.parentDone.includes(index) ? icon('check') : index + 1}</button>` : `<span class="step-number">${index + 1}</span>`}<p>${esc(step)}</p></div>`).join('')}</div></section>${!parent ? `<section class="card"><h3>家长也会配合我</h3><p class="sheet-copy">${plan.parentSteps.map(esc).join('<br>')}</p></section>` : ''}<details class="plan-evidence"><summary>为什么给出这个建议？</summary>${plan.evidence.filter(item => parent || item.role === 'shared').map(item => `<p><span>${item.date}</span>${esc(item.label)}</p>`).join('') || '<p>当前记录较少，先提供一个待双方核对的小步骤。</p>'}${parent ? plan.uncertainty.map(item => `<p class="uncertainty">${esc(item)}</p>`).join('') : ''}<p>这是基于输入与规则的试行建议，心情记录不代表心理诊断，时长可以协商。</p></details>${parent && plan.status === 'draft' ? `<button class="primary full" data-action="offer-plan" data-id="${plan.id}">核对安排，邀请孩子商量${icon('arrow-right')}</button><button class="secondary full" data-action="generate-plan">根据最新反馈重新生成</button>` : ''}${!parent && plan.status === 'offered' ? `<div class="two-actions"><button class="secondary" data-action="decline-plan" data-id="${plan.id}">想再调整</button><button class="primary" data-action="accept-plan" data-id="${plan.id}">同意并加入计划</button></div>` : ''}${plan.status === 'active' && !parent && related?.date === day() ? `<button class="primary full" data-action="${activeSession(state)?.taskId === related.id ? 'focus' : 'start'}" data-id="${related.id}">${icon('play')}开始这份方案的小任务</button>` : ''}${plan.status === 'active' && related?.date !== day() ? '<p class="caption">按约定日期执行；到那一天，任务会出现在“今天”。</p>' : ''}${['review', 'reviewed'].includes(plan.status) ? `<section class="card plan-feedback-card"><h3>试过之后，感觉怎么样？</h3>${feedback ? `<p>我的感受：${ratings[feedback.rating]}</p><blockquote>${esc(feedback.note)}</blockquote>` : '<p>分别记录真实感受，方案不是评分。</p>'}${parent && plan.feedback.student ? `<p>孩子反馈：${ratings[plan.feedback.student.rating]}</p>${plan.feedback.student.share ? `<blockquote>${esc(plan.feedback.student.note)}</blockquote>` : '<small>孩子的文字暂不分享，可询问是否需要帮助。</small>'}` : ''}${!parent && plan.feedback.parent ? '<p>家长也完成了本次回顾。</p>' : ''}<button class="primary full" data-action="plan-feedback" data-id="${plan.id}">${feedback ? '更新我的回顾' : '记录我的感受'}</button>${parent && plan.status === 'reviewed' ? '<button class="secondary full" data-action="generate-plan">结合这次回顾，制定下一版</button>' : ''}</section>` : ''}${parent && ['draft', 'offered', 'active', 'review'].includes(plan.status) ? `<button class="text-action plan-cancel" data-action="cancel-plan" data-id="${plan.id}">暂停这份方案</button>` : ''}`;
+}
 function parentCoach() {
   const card = coachingCard(state);
   return `${header('先理解，再支持', 'A LITTLE MORE UNDERSTANDING')}${section('孩子发来的需要')}<div>${state.support.length ? [...state.support].reverse().map(request => `<article class="card support-card"><div class="support-heading">${badge(helpLabels[request.reason], 'warm')}<small>${request.status === 'open' ? '等你回应' : request.status === 'resolved' ? '孩子已确认收到' : '已回应'}</small></div><h3>${esc(task(request.taskId)?.title || '学习任务')}</h3>${request.detail ? `<p>孩子说：“${esc(request.detail)}”</p>` : ''}${request.response ? `<blockquote>你的回复：${esc(request.response)}</blockquote>` : ''}<div class="task-card-bottom"><small>${request.date} · 孩子主动分享</small>${request.status === 'open' ? `<button class="small-primary" data-action="respond-help" data-id="${request.id}">回应一下${icon('arrow-right')}</button>` : ''}</div></article>`).join('') : blank('目前没有新的求助', '让孩子知道，遇到困难可以来找你。')}</div>${section('一张今天的陪伴卡')}<article class="card coaching-card"><h3>${card.title}</h3><p>${card.observation}</p><blockquote>${card.question}</blockquote><p>${card.action}</p><small>${card.source}</small></article><button class="coach-teaser" data-action="chat">${icon('sparkles')}<span><strong>不知道怎么开口？</strong><small>把情境说给小树，整理沟通思路。</small></span>${icon('chevron-right')}</button>${section('留给自己的观察', 'parent-note', '记一笔')}<p class="caption">这些观察不展示在学生界面；体验版可自由切换角色，不提供私密账户隔离。</p>${state.parentNotes.slice(-3).reverse().map(note => `<article class="reflection-card"><span class="eyebrow">${note.date} · 家长观察</span><p>${esc(note.text)}</p></article>`).join('')}`;
 }
 function profile() {
-  return `${header(view.role === 'student' ? '我的小树' : '我们的家庭', 'GROW AT YOUR OWN PACE')}<section class="profile-card"><span class="profile-avatar">${icon(view.role === 'student' ? 'smile' : 'heart-handshake')}</span><h2>${esc(view.role === 'student' ? state.family.child : state.family.parent)}</h2><p>${esc(state.family.grade)} · ${esc(state.family.name)}</p>${badge(view.role === 'student' ? '学生视角' : '家长视角')}</section><div class="family-quote">${icon('quote')}<p>${esc(state.family.agreement)}</p><small>我们共同的约定</small></div><section class="menu-list"><button data-action="install">${icon('download')}<span>添加到 iPhone 主屏幕<small>像 App 一样打开，首次加载后可离线使用</small></span>${icon('chevron-right')}</button><button data-action="switch-role">${icon('repeat-2')}<span>切换体验角色<small>同一家庭数据，两种协作视角</small></span>${icon('chevron-right')}</button>${view.role === 'parent' ? `<button data-action="settings">${icon('sliders-horizontal')}<span>家庭资料与约定</span>${icon('chevron-right')}</button><button data-action="export">${icon('download')}<span>导出家庭记录</span>${icon('chevron-right')}</button>` : ''}<button data-action="about">${icon('shield-check')}<span>哪些信息会被看见？</span>${icon('chevron-right')}</button>${updateAvailable ? `<button data-action="update">${icon('refresh-cw')}<span>更新到新版本</span>${icon('chevron-right')}</button>` : ''}${view.role === 'parent' ? `<button class="danger" data-action="reset">${icon('trash-2')}<span>清空体验记录</span>${icon('chevron-right')}</button>` : ''}</section><div class="profile-foot">小树 LittleTree · v0.2 iPhone 主屏幕版<br>本机角色体验 · 无云同步 · 本地规则提示</div>`;
+  return `${header(view.role === 'student' ? '我的小树' : '我们的家庭', 'GROW AT YOUR OWN PACE')}<section class="profile-card"><span class="profile-avatar">${icon(view.role === 'student' ? 'smile' : 'heart-handshake')}</span><h2>${esc(view.role === 'student' ? state.family.child : state.family.parent)}</h2><p>${esc(state.family.grade)} · ${esc(state.family.name)}</p>${badge(view.role === 'student' ? '学生视角' : '家长视角')}</section><div class="family-quote">${icon('quote')}<p>${esc(state.family.agreement)}</p><small>我们共同的约定</small></div><section class="menu-list"><button data-action="install">${icon('download')}<span>添加到 iPhone 主屏幕<small>像 App 一样打开，首次加载后可离线使用</small></span>${icon('chevron-right')}</button><button data-action="switch-role">${icon('repeat-2')}<span>切换体验角色<small>同一家庭数据，两种协作视角</small></span>${icon('chevron-right')}</button>${view.role === 'parent' ? `<button data-action="settings">${icon('sliders-horizontal')}<span>家庭资料与约定</span>${icon('chevron-right')}</button><button data-action="export">${icon('download')}<span>导出家庭记录</span>${icon('chevron-right')}</button>` : ''}<button data-action="about">${icon('shield-check')}<span>哪些信息会被看见？</span>${icon('chevron-right')}</button>${updateAvailable ? `<button data-action="update">${icon('refresh-cw')}<span>更新到新版本</span>${icon('chevron-right')}</button>` : ''}${view.role === 'parent' ? `<button class="danger" data-action="reset">${icon('trash-2')}<span>清空体验记录</span>${icon('chevron-right')}</button>` : ''}</section><div class="profile-foot">小树 LittleTree · v0.3 iPhone 主屏幕版<br>本机角色体验 · 无云同步 · 本地规则提示</div>`;
 }
 function focusScreen() {
   const session = activeSession(state);
@@ -121,9 +154,11 @@ function render() {
   }
   if (!view.role) root.innerHTML = onboarding();
   else {
-    const pages = view.role === 'student' ? { today: studentToday, habits: studentHabits, growth, profile, focus: focusScreen } : { today: parentToday, plans: parentPlans, coach: parentCoach, profile };
+    const pages = view.role === 'student' ? { today: studentToday, habits: studentHabits, growth, profile, focus: focusScreen, journal: dailyHistory, plan: planPage } : { today: parentToday, plans: parentPlans, coach: parentCoach, profile, journal: dailyHistory, plan: planPage };
     if (!pages[view.tab]) view.tab = 'today';
-    root.innerHTML = `<div class="app-status"><span>${icon('sprout')}小树<span class="status-divider">/</span>${view.role === 'student' ? '学生端' : '家长端'}</span><button data-action="about">体验家庭 · 同机共享${navigator.onLine === false ? ' · 离线' : ''}</button></div><main id="main" class="screen ${view.tab === 'focus' ? 'focus-screen' : ''}">${pages[view.tab]()}${view.role === 'parent' && view.tab === 'today' ? sharedReflections() : ''}</main>${view.tab !== 'focus' ? tabs() : ''}`;
+    let content = pages[view.tab]();
+    if (view.tab === 'today') content = content.replace('</header>', `</header>${dailyCard()}`);
+    root.innerHTML = `<div class="app-status"><span>${icon('sprout')}小树<span class="status-divider">/</span>${view.role === 'student' ? '学生端' : '家长端'}</span><button data-action="about">体验家庭 · 同机共享${navigator.onLine === false ? ' · 离线' : ''}</button></div><main id="main" class="screen ${view.tab === 'focus' ? 'focus-screen' : ''}">${content}${view.role === 'parent' && view.tab === 'today' ? sharedReflections() : ''}</main>${view.tab !== 'focus' ? tabs() : ''}`;
   }
   icons();
 }
@@ -140,12 +175,31 @@ const formEnd = (label = '保存') => `<div class="form-error" role="alert"></di
 function addTask() {
   openDialog(view.role === 'parent' ? '提出一个小计划' : '我想做的一小步', view.role === 'parent' ? '先明确第一步，再邀请孩子商量。' : '选一个具体、做得到的小目标。', `<form data-form="add-task"><label>想做什么<input name="title" maxlength="60" placeholder="例如：读几页喜欢的书" required></label><label>第一步是什么<input name="firstStep" maxlength="160" placeholder="例如：选一本书，打开第一页" required></label><div class="form-grid"><label>类型<select name="subject">${['阅读', '数学', '语文', '英语', '生活', '其他'].map(item => `<option>${item}</option>`).join('')}</select></label><label>预计几分钟<input name="minutes" type="number" value="10" min="1" max="60" required></label><label>日期<input name="date" type="date" value="${day()}" min="${day()}" required></label><label>开始时间<input name="time" type="time" value="19:00" required></label></div><label>还有什么想说的<textarea name="note" maxlength="600" placeholder="可以是需要准备的东西，或者给彼此的一句话。"></textarea></label>${formEnd(view.role === 'parent' ? '发出提议，等孩子同意' : '加入我的小计划')}</form>`);
 }
+const selectOptions = (labels, selected, placeholder = '请选择') => `<option value="">${placeholder}</option>${Object.entries(labels).map(([value, label]) => `<option value="${value}" ${value === selected ? 'selected' : ''}>${label}</option>`).join('')}`;
+function dailyDialog() {
+  const own = latestDaily(state, view.role, day());
+  const student = view.role === 'student';
+  openDialog(student ? '说说今天的自己' : '先照顾一下今天的自己', student ? '状态、困难选项与时间偏好会用于双方计划。文字详情可以选择是否分享。' : '你的心情和文字保留在家长界面；支持方式会变成共同方案中的行动。', `<form data-form="daily-entry"><div class="form-grid"><label>今天的心情<select name="mood" required>${selectOptions(student ? moodLabels : parentMoodLabels, own?.mood)}</select></label><label>今天的精力<select name="energy" required>${selectOptions(energyLabels, own?.energy)}</select></label></div><label>${student ? '现在有什么小困难？' : '今天观察到孩子有什么困难？'}<select name="issue" required>${selectOptions(issueLabels, own?.issue)}</select></label><label>${student ? '想记录的问题或发生的事' : '今天希望得到什么帮助？'}<textarea name="problem" maxlength="1000" placeholder="写一件具体的事，也可以先不写。">${esc(own?.problem || '')}</textarea></label>${student ? `<div class="form-grid"><label>我愿意先尝试（分钟）<input type="number" name="minutes" min="1" max="60" value="${own?.minutes || 10}" required></label><label>希望几点开始（可选）<input name="preferredTime" type="time" value="${own?.preferredTime || ''}"></label></div><p class="caption">这是先尝试的一小段，不代表你全部的学习时长。</p><label class="checkbox"><input type="checkbox" name="shareProblem" ${own?.shareProblem ? 'checked' : ''}><span>我愿意把上面的文字也分享给家长。未勾选时只分享结构化状态与困难选项。</span></label>` : `<label>今天能怎样配合？<select name="support" required>${selectOptions(supportLabels, own?.support)}</select></label>`}<p class="caption">每天可以更新，之前的版本会保留。这是同机体验，不是私密账户系统。</p>${formEnd('保存今天的记录')}</form>`);
+}
+function generateDialog() {
+  const current = latestPlan(state);
+  if (current && current.date === day() && ['active', 'review'].includes(current.status)) { selectedPlanId = current.id; navigate('plan'); close(); return; }
+  const own = latestDaily(state, 'parent', day());
+  const lastMessage = [...state.messages].reverse().find(message => message.from === 'parent');
+  openDialog('把问题变成今天可以做的事', '结合今天的双方记录和近期回顾，先生成一份可编辑的本地规则方案。', `<form data-form="generate-plan"><label>这次最想先解决什么？<textarea name="question" maxlength="1000" placeholder="例如：孩子总要催才开始，希望先把第一步变容易。">${esc(own?.problem || lastMessage?.content || '')}</textarea></label><div class="plan-source-preview"><p>${latestDaily(state, 'student', day()) ? '✓ 已有孩子今日状态' : '○ 孩子今日状态尚未填写，会标注信息不足'}</p><p>${own ? '✓ 已有家长今日反馈' : '○ 家长今日状态尚未填写，可稍后补充'}</p><p>✓ 结合已记录的任务与近期执行，不凭空推测学习能力</p></div>${formEnd('生成行动方案草稿')}</form>`);
+}
+function offerPlanDialog(id) {
+  const plan = state.actionPlans.find(item => item.id === id);
+  const item = plan?.suggestedTask;
+  if (!item) throw new Error('请重新生成方案');
+  openDialog('核对这一小步的安排', '这次只提出方案，孩子同意后才写入或调整任务。', `<form data-form="offer-plan"><input type="hidden" name="id" value="${id}"><label>这次具体做什么<input name="title" maxlength="60" required value="${esc(item.title)}"></label><label>可以开始的第一步<textarea name="firstStep" maxlength="160" required>${esc(item.firstStep)}</textarea></label><div class="form-grid"><label>日期<input name="date" type="date" value="${item.date}" min="${day()}" required></label><label>开始时间<input name="time" type="time" value="${item.time}" required></label><label>先试几分钟<input name="minutes" type="number" min="1" max="60" value="${item.minutes}" required></label></div>${formEnd('确认提议，交给孩子商量')}</form>`);
+}
 function helpDialog(id) {
   openDialog('说出来，我们一起想办法', '选好后，这条请求会出现在家长端。', `<form data-form="help"><input type="hidden" name="taskId" value="${esc(id)}"><div class="choice-list">${Object.entries(helpLabels).map(([key, label]) => `<label><input name="reason" type="radio" value="${key}" required><span>${label}</span></label>`).join('')}</div><label>你试过什么，或者想怎么调整？<textarea name="detail" maxlength="400" placeholder="可以只写一句，也可以不写。"></textarea></label>${formEnd('告诉家长我需要什么')}</form>`);
 }
 function chatDialog() {
   const messages = state.messages.filter(message => message.from === view.role || message.to === view.role).slice(-10);
-  openDialog('问问小树', '本地规则提示 · 家长问答不显示在学生界面', `<div class="mini-chat">${messages.length ? messages.map(message => `<div class="bubble ${message.from === view.role ? 'mine' : ''}">${esc(message.content)}</div>`).join('') : '<p class="quiet">可以说说：“我不知道先做什么”或“孩子不想开始，怎么聊一聊？”</p>'}</div><form data-form="message"><label>想聊什么？<textarea name="content" required maxlength="1000" placeholder="说一件具体发生的事…"></textarea></label>${formEnd('和小树说一说')}</form>`);
+  openDialog('问问小树', '本地规则提示 · 家长问答不显示在学生界面', `<div class="mini-chat">${messages.length ? messages.map(message => `<div class="bubble ${message.from === view.role ? 'mine' : ''}">${esc(message.content)}</div>`).join('') : '<p class="quiet">可以说说：“我不知道先做什么”或“孩子不想开始，怎么聊一聊？”</p>'}</div><form data-form="message"><label>想聊什么？<textarea name="content" required maxlength="1000" placeholder="说一件具体发生的事…"></textarea></label>${formEnd('和小树说一说')}</form>${view.role === 'parent' ? '<button class="secondary full" data-action="generate-plan">把问题变成可执行方案</button>' : ''}`);
 }
 function download(data, name) {
   const url = URL.createObjectURL(new Blob([typeof data === 'string' ? data : JSON.stringify(data, null, 2)], { type: 'application/json' }));
@@ -165,6 +219,22 @@ document.addEventListener('click', event => {
     else if (action === 'tab') navigate(id);
     else if (action === 'close') close();
     else if (action === 'add-task') addTask();
+    else if (action === 'daily-entry') dailyDialog();
+    else if (action === 'daily-history') { journalScope = 'self'; navigate('journal'); }
+    else if (action === 'journal-scope') { journalScope = id; render(); }
+    else if (action === 'generate-plan') generateDialog();
+    else if (action === 'show-plan') { selectedPlanId = id; navigate('plan'); }
+    else if (action === 'offer-plan') offerPlanDialog(id);
+    else if (action === 'accept-plan') { saveAction({ type: 'accept-plan', id }); toast('已共同确认，方案已经落实到任务中'); }
+    else if (action === 'decline-plan') openDialog('怎么调整会更适合你？', '你的意见会给家长看到，原任务不会被修改。', `<form data-form="decline-plan"><input type="hidden" name="id" value="${id}"><label>我的想法<textarea name="reason" maxlength="400" placeholder="可以说说时间、任务范围或支持方式哪里不合适。"></textarea></label>${formEnd('先调整，再决定')}</form>`);
+    else if (action === 'parent-plan-step') saveAction({ type: 'parent-plan-step', id, index: button.dataset.index });
+    else if (action === 'plan-feedback') {
+      const plan = state.actionPlans.find(item => item.id === id);
+      const feedback = plan.feedback[view.role];
+      openDialog('试过之后，再一起调整', '记录方案是否合适，不评价孩子好不好。', `<form data-form="plan-feedback"><input type="hidden" name="id" value="${id}"><label>这次的方法<select name="rating" required>${selectOptions({ helpful: '有帮助', same: '暂时差不多', hard: '还是有些难' }, feedback?.rating)}</select></label><label>具体哪里有帮助，或想改什么？<textarea name="note" maxlength="600" required>${esc(feedback?.note || '')}</textarea></label>${view.role === 'student' ? `<label class="checkbox"><input name="share" type="checkbox" ${feedback?.share ? 'checked' : ''}><span>文字也分享给家长；选择的感受会用于共同调整。</span></label>` : ''}${formEnd('保存我的方案回顾')}</form>`);
+    }
+    else if (action === 'cancel-plan') openDialog('暂停这份试行方案？', '未开始的新任务会移除；由已有任务调整的安排会恢复原样。已经发生的记录保留。', `<button class="primary full" data-action="cancel-plan-confirm" data-id="${id}">确认暂停方案</button>`);
+    else if (action === 'cancel-plan-confirm') { saveAction({ type: 'cancel-plan', id }); close(); navigate('today'); }
     else if (action === 'mood') { saveAction({ type: 'checkin', mood: id }); toast('记下了，家长也能看到你的状态'); }
     else if (action === 'start') {
       if (activeSession(state)) return navigate('focus');
@@ -211,9 +281,12 @@ document.addEventListener('submit', event => {
       const next = createFamily(Date.now(), false);
       localStorage.setItem(STORE_KEY, JSON.stringify(next)); state = next; storageError = ''; view = { role: null, tab: 'today' }; localStorage.removeItem(VIEW_KEY); close(); render(); toast('本机 App 记录已清空，无法在应用内恢复'); return;
     }
-    saveAction({ ...values, type, checked: values.checked === 'on' });
+    saveAction({ ...values, type, checked: values.checked === 'on', shareProblem: values.shareProblem === 'on', share: values.share === 'on' });
     close();
-    if (type === 'start') navigate('focus');
+    if (type === 'generate-plan') { selectedPlanId = latestPlan(state).id; navigate('plan'); toast('草稿已生成，尚未修改任务'); }
+    else if (type === 'offer-plan') { navigate('plan'); toast('已发出方案，等孩子一起商量'); }
+    else if (type === 'daily-entry') { navigate('today'); toast(view.role === 'student' ? '已记录，按你选择的范围分享' : '已记录，可据此更新行动方案'); }
+    else if (type === 'start') navigate('focus');
     else if (type === 'finish') { navigate('growth'); toast('记下了这一次尝试'); }
     else if (type === 'message') chatDialog();
     else toast(type === 'add-task' && view.role === 'parent' ? '已发出提议，等孩子同意' : '已保存，另一角色可以查看共享的部分');
